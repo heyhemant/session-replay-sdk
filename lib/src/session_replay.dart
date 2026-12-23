@@ -400,10 +400,21 @@ class SessionReplayRoot extends StatefulWidget {
 
 class _SessionReplayRootState extends State<SessionReplayRoot>
     with WidgetsBindingObserver {
+  static bool _frameCallbackRegistered = false;
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    if (!_frameCallbackRegistered) {
+      _frameCallbackRegistered = true;
+      // Lightweight dirty flag whenever Flutter actually paints a frame
+      // (captures async DB/API loads like HomeScreen without requiring a tap).
+      // captureInterval throttling + FNV-1a dedup still prevent redundant writes.
+      WidgetsBinding.instance.addPersistentFrameCallback((_) {
+        SessionReplay.instance.markDirty();
+      });
+    }
   }
 
   @override

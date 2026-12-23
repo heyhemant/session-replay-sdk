@@ -126,11 +126,34 @@ class ReplayUploader {
   Future<void> uploadSession(String sessionId, {int? durationMs}) async {
     if (!_inFlightUploads.add(sessionId)) return;
     try {
+      await storage.flushEvents(sessionId);
       final frameFiles = await storage.listFrameFiles(sessionId);
-      final manifest = await storage.readJsonLines(sessionId, 'frames.jsonl');
+      final rawManifest = await storage.readJsonLines(sessionId, 'frames.jsonl');
       final events = await storage.readJsonLines(sessionId, 'events.jsonl');
 
-      if (frameFiles.isEmpty) {
+      final filesByName = <String, File>{
+        for (final f in frameFiles) p.basename(f.path): f,
+      };
+      final List<Map<String, dynamic>> manifest;
+      final List<File> filesToUpload;
+      if (rawManifest.isNotEmpty) {
+        manifest = rawManifest
+            .where((e) => filesByName.containsKey(e['fileName']))
+            .toList();
+        final seen = <String>{};
+        filesToUpload = <File>[];
+        for (final e in manifest) {
+          final name = e['fileName'] as String;
+          if (seen.add(name)) {
+            filesToUpload.add(filesByName[name]!);
+          }
+        }
+      } else {
+        manifest = const [];
+        filesToUpload = frameFiles;
+      }
+
+      if (filesToUpload.isEmpty) {
         // Notify backend instead of leaving session stuck in REQUESTED forever.
         await _client
             .post(
@@ -148,8 +171,8 @@ class ReplayUploader {
       }
 
       // Parallel upload in bounded batches of 3 to speed up multi-frame transfers.
-      for (int i = 0; i < frameFiles.length; i += _uploadBatchSize) {
-        final batch = frameFiles.skip(i).take(_uploadBatchSize).toList();
+      for (int i = 0; i < filesToUpload.length; i += _uploadBatchSize) {
+        final batch = filesToUpload.skip(i).take(_uploadBatchSize).toList();
         await Future.wait(batch.map((file) => _uploadSingleFrame(sessionId, file)));
       }
 
